@@ -1,0 +1,104 @@
+{
+  "schemaVersion": 1,
+  "provenance": "Clean-room PrivacyChecker starter ruleset of public SDK package prefixes and synthetic test markers. Code presence is labeled 'Code match' and never proves runtime execution or transmission.",
+  "rules": [
+    {
+      "id": "synthetic-fixture-tracker",
+      "name": "Synthetic Fixture Analytics SDK",
+      "category": "Test Fixture",
+      "prefixes": [
+        "com/privacychecker/fixture/synthetictracker/",
+        "com/privacychecker/fixture/analytics/"
+      ],
+      "associatedDomains": [
+        "fixture-analytics.local"
+      ]
+    },
+    {
+      "id": "meta-facebook-sdk",
+      "name": "Meta / Facebook SDK & AppEvents",
+      "category": "Analytics & Advertising",
+      "prefixes": [
+        "com/facebook/appevents/",
+        "com/facebook/ads/",
+        "com/facebook/GraphRequest"
+      ],
+      "associatedDomains": [
+        "graph.facebook.com",
+        "graph.instagram.com",
+        "connect.facebook.net"
+      ]
+    },
+    {
+      "id": "google-firebase-analytics",
+      "name": "Google Firebase Analytics",
+      "category": "Analytics",
+      "prefixes": [
+        "com/google/firebase/analytics/",
+        "com/google/android/gms/measurement/"
+      ],
+      "associatedDomains": [
+        "app-measurement.com",
+        "firebase-settings.crashlytics.com"
+      ]
+    },
+    {
+      "id": "google-admob",
+      "name": "Google Mobile Ads (AdMob)",
+      "category": "Advertising",
+      "prefixes": [
+        "com/google/android/gms/ads/"
+      ],
+      "associatedDomains": [
+        "googleads.g.doubleclick.net",
+        "pagead2.googlesyndication.com"
+      ]
+    },
+    {
+      "id": "appsflyer",
+      "name": "AppsFlyer Attribution SDK",
+      "category": "Attribution & Analytics",
+      "prefixes": [
+        "com/appsflyer/"
+      ],
+      "associatedDomains": [
+        "appsflyersdk.com"
+      ]
+    },
+    {
+      "id": "adjust",
+      "name": "Adjust Attribution SDK",
+      "category": "Attribution & Analytics",
+      "prefixes": [
+        "com/adjust/sdk/"
+      ],
+      "associatedDomains": [
+        "app.adjust.com"
+      ]
+    },
+    {
+      "id": "yandex-appmetrica",
+      "name": "Yandex AppMetrica SDK",
+      "category": "Analytics",
+      "prefixes": [
+        "com/yandex/metrica/",
+        "io/appmetrica/analytics/"
+      ],
+      "associatedDomains": [
+        "appmetrica.yandex.com",
+        "startup.mobile.yandex.net"
+      ]
+    },
+    {
+      "id": "sentry-crash",
+      "name": "Sentry Diagnostics SDK",
+      "category": "Crash Reporting",
+      "prefixes": [
+        "io/sentry/"
+      ],
+      "associatedDomains": [
+        "sentry.io"
+      ]
+    }
+  ]
+}

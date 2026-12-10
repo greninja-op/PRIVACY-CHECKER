@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- Explicit broad visibility for personal sideload builds (e.g. Poco Android 14 trial). -->
+    <uses-permission
+        android:name="android.permission.QUERY_ALL_PACKAGES"
+        tools:ignore="QueryAllPackagesPermission" />
+
+    <!-- Xiaomi MIUI / HyperOS Android 14 (e.g. Poco) runtime-gated package inventory permission. -->
+    <uses-permission android:name="com.android.permission.GET_INSTALLED_APPS" />
+</manifest>

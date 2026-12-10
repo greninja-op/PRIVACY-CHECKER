@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PrivacyChecker App Internals Evidence Schema v1",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "scannerVersion",
+    "packageName",
+    "versionName",
+    "versionCode",
+    "profileScope",
+    "signingIdentity",
+    "scannedAtEpochMs",
+    "coverage",
+    "parts",
+    "counts"
+  ],
+  "properties": {
+    "schemaVersion": { "type": "integer", "const": 1 },
+    "scannerVersion": { "type": "string" },
+    "packageName": { "type": "string" },
+    "appLabel": { "type": "string" },
+    "versionName": { "type": "string" },
+    "versionCode": { "type": "integer" },
+    "profileScope": { "type": "string" },
+    "coverage": {
+      "enum": ["SCANNED", "PARTIALLY_SCANNED", "UNAVAILABLE", "NO_EVIDENCE_FOUND"]
+    },
+    "counts": {
+      "type": "object",
+      "properties": {
+        "candidateEntries": { "type": "integer" },
+        "uniqueVerifiedArtifactHashes": { "type": "integer" },
+        "opaqueOrUnsupportedPayloads": { "type": "integer" },
+        "staticDataflowPaths": { "type": "integer" },
+        "observedRuntimeSessions": { "type": "integer" },
+        "observedCooperativeInvocations": { "type": "integer" },
+        "externalClaims": { "type": "integer" }
+      }
+    },
+    "candidateArtifacts": { "type": "array" },
+    "validatedModels": { "type": "array" },
+    "staticEdges": { "type": "array" },
+    "runtimeObservations": { "type": "array" },
+    "externalClaims": { "type": "array" }
+  }
+}
