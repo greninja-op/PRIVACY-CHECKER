@@ -2,18 +2,41 @@ package com.privacychecker.app
 
 import android.Manifest
 import android.app.Activity
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.background
 import androidx.core.content.ContextCompat
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.NetworkCheck
@@ -31,17 +54,38 @@ import com.privacychecker.app.ui.*
 
 class MainActivity : ComponentActivity() {
     private val viewModel: PrivacyAuditorViewModel by viewModels()
+    private val openHealthTrigger = mutableIntStateOf(0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isNavigationBarContrastEnforced = false
+        }
         super.onCreate(savedInstanceState)
-        val openHealth = intent?.getBooleanExtra(
-            com.privacychecker.core.tunnel.PrivacyVpnService.EXTRA_OPEN_HEALTH,
-            false
-        ) ?: false
+        if (intent?.getBooleanExtra(com.privacychecker.core.tunnel.PrivacyVpnService.EXTRA_OPEN_HEALTH, false) == true) {
+            openHealthTrigger.intValue += 1
+        }
         setContent {
-            PrivacyCheckerTheme {
-                PrivacyCheckerRoot(viewModel = viewModel, initialOpenHealth = openHealth)
+            var motionMode by remember { mutableStateOf(MotionMode.SYSTEM) }
+            PrivacyCheckerTheme(motionMode = motionMode) {
+                PrivacyCheckerRoot(
+                    viewModel = viewModel,
+                    openHealthTrigger = openHealthTrigger.intValue,
+                    motionMode = motionMode,
+                    onSetMotionMode = { motionMode = it }
+                )
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.getBooleanExtra(com.privacychecker.core.tunnel.PrivacyVpnService.EXTRA_OPEN_HEALTH, false)) {
+            openHealthTrigger.intValue += 1
         }
     }
 
@@ -56,7 +100,9 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun PrivacyCheckerRoot(
     viewModel: PrivacyAuditorViewModel,
-    initialOpenHealth: Boolean = false
+    openHealthTrigger: Int = 0,
+    motionMode: MotionMode = MotionMode.SYSTEM,
+    onSetMotionMode: (MotionMode) -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val navController = rememberNavController()
@@ -146,8 +192,8 @@ private fun PrivacyCheckerRoot(
         }
     }
 
-    LaunchedEffect(initialOpenHealth) {
-        if (initialOpenHealth) {
+    LaunchedEffect(openHealthTrigger) {
+        if (openHealthTrigger > 0) {
             navController.navigate("health") { launchSingleTop = true }
         }
     }
@@ -211,44 +257,146 @@ private fun PrivacyCheckerRoot(
 
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
+    val appsListState = rememberLazyListState()
+    val motionSpecs = LocalMotionSpecs.current
+    val surfaceColor = MaterialTheme.colorScheme.surface
+    val navItemColors = NavigationBarItemDefaults.colors(
+        indicatorColor = Color.Transparent,
+        selectedIconColor = MaterialTheme.colorScheme.primary,
+        selectedTextColor = MaterialTheme.colorScheme.primary,
+        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+    )
+    val railItemColors = NavigationRailItemDefaults.colors(
+        indicatorColor = Color.Transparent,
+        selectedIconColor = MaterialTheme.colorScheme.primary,
+        selectedTextColor = MaterialTheme.colorScheme.primary,
+        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+    )
 
-    Scaffold(
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-        bottomBar = {
-            if (currentRoute != null && !currentRoute.startsWith("app/")) {
-                NavigationBar {
-                    NavigationBarItem(
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(surfaceColor)
+    ) {
+        val isExpanded = maxWidth >= 600.dp
+        val showPrimaryNav = currentRoute != null && !currentRoute.startsWith("app/")
+
+        Row(modifier = Modifier.fillMaxSize()) {
+            if (isExpanded && showPrimaryNav) {
+                NavigationRail(containerColor = surfaceColor) {
+                    NavigationRailItem(
                         selected = currentRoute == "apps",
                         onClick = { navController.navigate("apps") { launchSingleTop = true } },
                         icon = { Icon(Icons.Default.Apps, contentDescription = "Apps") },
-                        label = { Text("Apps") }
+                        label = { Text("Apps") },
+                        colors = railItemColors
                     )
-                    NavigationBarItem(
+                    NavigationRailItem(
                         selected = currentRoute == "activity",
                         onClick = { navController.navigate("activity") { launchSingleTop = true } },
                         icon = { Icon(Icons.Default.NetworkCheck, contentDescription = "Activity") },
-                        label = { Text("Activity") }
+                        label = { Text("Activity") },
+                        colors = railItemColors
                     )
-                    NavigationBarItem(
+                    NavigationRailItem(
                         selected = currentRoute == "rules",
                         onClick = { navController.navigate("rules") { launchSingleTop = true } },
                         icon = { Icon(Icons.Default.Shield, contentDescription = "Rules") },
-                        label = { Text("Rules") }
+                        label = { Text("Rules") },
+                        colors = railItemColors
                     )
-                    NavigationBarItem(
+                    NavigationRailItem(
                         selected = currentRoute == "settings",
                         onClick = { navController.navigate("settings") { launchSingleTop = true } },
                         icon = { Icon(Icons.Default.Settings, contentDescription = "Settings") },
-                        label = { Text("Settings") }
+                        label = { Text("Settings") },
+                        colors = railItemColors
                     )
                 }
             }
-        }
-    ) { innerPadding ->
+
+            Scaffold(
+                modifier = Modifier.weight(1f),
+                containerColor = surfaceColor,
+                snackbarHost = { SnackbarHost(snackbarHostState) },
+                bottomBar = {
+                    if (!isExpanded && showPrimaryNav) {
+                        NavigationBar(
+                            containerColor = surfaceColor,
+                            tonalElevation = 0.dp
+                        ) {
+                            NavigationBarItem(
+                                selected = currentRoute == "apps",
+                                onClick = { navController.navigate("apps") { launchSingleTop = true } },
+                                icon = { Icon(Icons.Default.Apps, contentDescription = "Apps") },
+                                label = { Text("Apps") },
+                                colors = navItemColors
+                            )
+                            NavigationBarItem(
+                                selected = currentRoute == "activity",
+                                onClick = { navController.navigate("activity") { launchSingleTop = true } },
+                                icon = { Icon(Icons.Default.NetworkCheck, contentDescription = "Activity") },
+                                label = { Text("Activity") },
+                                colors = navItemColors
+                            )
+                            NavigationBarItem(
+                                selected = currentRoute == "rules",
+                                onClick = { navController.navigate("rules") { launchSingleTop = true } },
+                                icon = { Icon(Icons.Default.Shield, contentDescription = "Rules") },
+                                label = { Text("Rules") },
+                                colors = navItemColors
+                            )
+                            NavigationBarItem(
+                                selected = currentRoute == "settings",
+                                onClick = { navController.navigate("settings") { launchSingleTop = true } },
+                                icon = { Icon(Icons.Default.Settings, contentDescription = "Settings") },
+                                label = { Text("Settings") },
+                                colors = navItemColors
+                            )
+                        }
+                    }
+                }
+            ) { innerPadding ->
+        val navSpring = spring<IntOffset>(dampingRatio = 0.90f, stiffness = 750f)
+        val primaryRoutes = setOf("apps", "activity", "rules", "settings")
         NavHost(
             navController = navController,
             startDestination = "apps",
-            modifier = Modifier.padding(innerPadding)
+            modifier = Modifier.padding(innerPadding),
+            enterTransition = {
+                if (motionSpecs.reduced) {
+                    EnterTransition.None
+                } else if (targetState.destination.route in primaryRoutes && initialState.destination.route in primaryRoutes) {
+                    fadeIn(animationSpec = tween(80))
+                } else {
+                    slideInHorizontally(animationSpec = navSpring) { it / 3 } + fadeIn(animationSpec = tween(80))
+                }
+            },
+            exitTransition = {
+                if (motionSpecs.reduced) {
+                    ExitTransition.None
+                } else if (targetState.destination.route in primaryRoutes && initialState.destination.route in primaryRoutes) {
+                    fadeOut(animationSpec = tween(60))
+                } else {
+                    slideOutHorizontally(animationSpec = navSpring) { -it / 6 } + fadeOut(animationSpec = tween(60))
+                }
+            },
+            popEnterTransition = {
+                if (motionSpecs.reduced) {
+                    EnterTransition.None
+                } else {
+                    slideInHorizontally(animationSpec = navSpring) { -it / 4 } + fadeIn(animationSpec = tween(80))
+                }
+            },
+            popExitTransition = {
+                if (motionSpecs.reduced) {
+                    ExitTransition.None
+                } else {
+                    slideOutHorizontally(animationSpec = navSpring) { it / 3 } + fadeOut(animationSpec = tween(70))
+                }
+            }
         ) {
             composable("apps") {
                 AppsScreen(
@@ -278,6 +426,7 @@ private fun PrivacyCheckerRoot(
                         )
                     },
                     onOpenHealth = { navController.navigate("health") { launchSingleTop = true } },
+                    listState = appsListState,
                     onOpenApp = { pkg -> navController.navigate("app/${Uri.encode(pkg)}") }
                 )
             }
@@ -339,7 +488,9 @@ private fun PrivacyCheckerRoot(
                     onOpenHealthDiagnostics = {
                         navController.navigate("health") { launchSingleTop = true }
                     },
-                    onToggleInternalsRefresh = viewModel::setOptInInternalsRefresh
+                    onToggleInternalsRefresh = viewModel::setOptInInternalsRefresh,
+                    motionMode = motionMode,
+                    onSetMotionMode = onSetMotionMode
                 )
             }
             composable("precheck") {
@@ -421,6 +572,8 @@ private fun PrivacyCheckerRoot(
                         navController.navigate("activity")
                     }
                 )
+            }
+        }
             }
         }
     }

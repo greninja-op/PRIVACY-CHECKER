@@ -269,4 +269,64 @@ class PrivacyCheckerUiSmokeTest {
         composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Block App Offline"))
         composeRule.onNodeWithText("Block App Offline").assertIsDisplayed()
     }
+
+    @Test
+    fun darkThemeAndReducedMotionRenderPreInstallAudit() {
+        val report = PreInstallAuditReport(
+            verdict = InstallVerdict.HOLD_FOR_REVIEW,
+            verdictSummary = "Hold for review: Unverified certificate",
+            decisionTrace = listOf("Provenance is Unverified certificate"),
+            apkNotInstalled = true,
+            packageName = "com.example.candidate",
+            versionName = "1.0",
+            versionCode = 1L,
+            minSdk = 29,
+            targetSdk = 34,
+            artifactSha256 = "abcd1234",
+            signingSchemeSummary = "apksig: Verified",
+            publisherTrustStatus = PublisherTrustStatus.UNKNOWN_UNVERIFIED,
+            rulePackStatus = "Rule pack v1 verified",
+            scanCoverageSummary = "1/1 part scanned"
+        )
+        composeRule.setContent {
+            PrivacyCheckerTheme(darkTheme = true, dynamicColor = false, motionMode = MotionMode.REDUCED) {
+                PreInstallAuditScreen(
+                    stage = null,
+                    report = report,
+                    onCancelScan = {},
+                    onImportLabReport = {},
+                    onBack = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Recommendation: Hold for review").assertIsDisplayed()
+        composeRule.onNodeWithText("APK was not installed on this device.").assertIsDisplayed()
+        composeRule.onNodeWithText("Expand Supporting Details").performClick()
+        composeRule.onNodeWithText("Android Version Implications & Decision Trace").assertIsDisplayed()
+    }
+
+    @Test
+    fun settingsScreenExposesMotionModeSelector() {
+        var selectedMode = MotionMode.SYSTEM
+        composeRule.setContent {
+            PrivacyCheckerTheme(motionMode = selectedMode) {
+                SettingsScreen(
+                    state = PrivacyAuditorUiState(),
+                    onSetRetention = {},
+                    onTogglePause = {},
+                    onClearHistory = {},
+                    onToggleBypassLan = {},
+                    onUpdateRedaction = {},
+                    onExportReport = {},
+                    onOpenSystemVpnSettings = {},
+                    motionMode = selectedMode,
+                    onSetMotionMode = { selectedMode = it }
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Reduced").performClick()
+        assertEquals(MotionMode.REDUCED, selectedMode)
+    }
 }

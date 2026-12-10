@@ -1,9 +1,12 @@
 package com.privacychecker.app.ui
 
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.Refresh
@@ -28,6 +31,7 @@ fun AppsScreen(
     onRequestGetInstalledApps: () -> Unit,
     onOpenOwnAppPermissions: () -> Unit,
     onOpenHealth: () -> Unit = {},
+    listState: LazyListState = rememberLazyListState(),
     onOpenApp: (String) -> Unit
 ) {
     val filteredApps = state.apps.filter { app ->
@@ -69,9 +73,10 @@ fun AppsScreen(
             } else {
                 MaterialTheme.colorScheme.surfaceVariant
             },
-            shape = MaterialTheme.shapes.small,
+            shape = MaterialTheme.shapes.large,
             modifier = Modifier
                 .fillMaxWidth()
+                .animateContentSize(animationSpec = LocalMotionSpecs.current.standardContainer)
                 .clickable { onOpenHealth() }
         ) {
             Row(
@@ -191,6 +196,7 @@ fun AppsScreen(
         }
 
         LazyColumn(
+            state = listState,
             modifier = Modifier.fillMaxSize(),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {

@@ -26,9 +26,30 @@ fun SettingsScreen(
     onExportReport: () -> Unit,
     onOpenSystemVpnSettings: () -> Unit,
     onOpenHealthDiagnostics: () -> Unit = {},
-    onToggleInternalsRefresh: (Boolean) -> Unit = {}
+    onToggleInternalsRefresh: (Boolean) -> Unit = {},
+    motionMode: MotionMode = MotionMode.SYSTEM,
+    onSetMotionMode: (MotionMode) -> Unit = {}
 ) {
     var optInInternalsRefresh by remember { mutableStateOf(false) }
+    var confirmClearHistory by remember { mutableStateOf(false) }
+
+    if (confirmClearHistory) {
+        AlertDialog(
+            onDismissRequest = { confirmClearHistory = false },
+            title = { Text("Clear flow history?") },
+            text = { Text("This deletes observed flow metadata, diagnostics, and session receipts. Your firewall rules and exported files are kept.") },
+            confirmButton = {
+                Button(onClick = {
+                    confirmClearHistory = false
+                    onClearHistory()
+                }) { Text("Clear History") }
+            },
+            dismissButton = {
+                OutlinedButton(onClick = { confirmClearHistory = false }) { Text("Cancel") }
+            }
+        )
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -57,7 +78,7 @@ fun SettingsScreen(
                         ) {
                             Text(if (state.loggingPaused) "Resume Logging" else "Pause Logging")
                         }
-                        OutlinedButton(onClick = onClearHistory) {
+                        OutlinedButton(onClick = { confirmClearHistory = true }) {
                             Text("Clear History")
                         }
                     }
@@ -75,6 +96,21 @@ fun SettingsScreen(
                             style = MaterialTheme.typography.bodySmall,
                             modifier = Modifier.padding(top = 8.dp)
                         )
+                    }
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                    Text("Display Motion (${motionMode.displayLabel})", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Text(
+                        "Respects Android's system animator scale at zero regardless of mode.",
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        MotionMode.entries.forEach { mode ->
+                            FilterChip(
+                                selected = motionMode == mode,
+                                onClick = { onSetMotionMode(mode) },
+                                label = { Text(mode.displayLabel) }
+                            )
+                        }
                     }
                 }
             }
