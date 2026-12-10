@@ -24,17 +24,26 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.core.content.ContextCompat
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.material.icons.Icons
@@ -260,13 +269,6 @@ private fun PrivacyCheckerRoot(
     val appsListState = rememberLazyListState()
     val motionSpecs = LocalMotionSpecs.current
     val surfaceColor = MaterialTheme.colorScheme.surface
-    val navItemColors = NavigationBarItemDefaults.colors(
-        indicatorColor = Color.Transparent,
-        selectedIconColor = MaterialTheme.colorScheme.primary,
-        selectedTextColor = MaterialTheme.colorScheme.primary,
-        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-    )
     val railItemColors = NavigationRailItemDefaults.colors(
         indicatorColor = Color.Transparent,
         selectedIconColor = MaterialTheme.colorScheme.primary,
@@ -323,38 +325,58 @@ private fun PrivacyCheckerRoot(
                 snackbarHost = { SnackbarHost(snackbarHostState) },
                 bottomBar = {
                     if (!isExpanded && showPrimaryNav) {
-                        NavigationBar(
-                            containerColor = surfaceColor,
+                        val navItems = listOf(
+                            Triple("apps", "Apps", Icons.Default.Apps),
+                            Triple("activity", "Activity", Icons.Default.NetworkCheck),
+                            Triple("rules", "Rules", Icons.Default.Shield),
+                            Triple("settings", "Settings", Icons.Default.Settings)
+                        )
+                        Surface(
+                            color = surfaceColor,
                             tonalElevation = 0.dp
                         ) {
-                            NavigationBarItem(
-                                selected = currentRoute == "apps",
-                                onClick = { navController.navigate("apps") { launchSingleTop = true } },
-                                icon = { Icon(Icons.Default.Apps, contentDescription = "Apps") },
-                                label = { Text("Apps") },
-                                colors = navItemColors
-                            )
-                            NavigationBarItem(
-                                selected = currentRoute == "activity",
-                                onClick = { navController.navigate("activity") { launchSingleTop = true } },
-                                icon = { Icon(Icons.Default.NetworkCheck, contentDescription = "Activity") },
-                                label = { Text("Activity") },
-                                colors = navItemColors
-                            )
-                            NavigationBarItem(
-                                selected = currentRoute == "rules",
-                                onClick = { navController.navigate("rules") { launchSingleTop = true } },
-                                icon = { Icon(Icons.Default.Shield, contentDescription = "Rules") },
-                                label = { Text("Rules") },
-                                colors = navItemColors
-                            )
-                            NavigationBarItem(
-                                selected = currentRoute == "settings",
-                                onClick = { navController.navigate("settings") { launchSingleTop = true } },
-                                icon = { Icon(Icons.Default.Settings, contentDescription = "Settings") },
-                                label = { Text("Settings") },
-                                colors = navItemColors
-                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .navigationBarsPadding()
+                                    .height(54.dp),
+                                horizontalArrangement = Arrangement.SpaceEvenly,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                navItems.forEach { (route, label, icon) ->
+                                    val selected = currentRoute == route
+                                    val tint = if (selected) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .fillMaxHeight()
+                                            .clickable(
+                                                interactionSource = remember { MutableInteractionSource() },
+                                                indication = null,
+                                                role = Role.Tab,
+                                                onClick = { navController.navigate(route) { launchSingleTop = true } }
+                                            ),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = icon,
+                                            contentDescription = label,
+                                            tint = tint,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                        Text(
+                                            text = label,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = tint
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }

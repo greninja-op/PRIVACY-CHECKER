@@ -10,7 +10,7 @@
 
 | Artifact | Path | Details / SHA-256 |
 |---|---|---|
-| **Sideload Release APK (Prompt 07 + 08 + 09, test-signed)** | `app/build/outputs/apk/sideload/release/app-sideload-release-test-signed.apk` | `120,442,480` bytes, `zipalign -f -p 4` + `apksigner verify` passed. SHA-256: `1169510EBAA2074411C8D321C7B68A26900E41B77C09A45EBBA105BB1F5CC06E` (test signer: `3c9329e1dbc3e9740a637ea66d8b2b8cde456d4c418fa80a2befe284f69decd1`) |
+| **Sideload Release APK (Prompt 07 + 08 + 09, test-signed)** | `app/build/outputs/apk/sideload/release/app-sideload-release-test-signed.apk` | `120,442,480` bytes, `zipalign -f -p 4` + `apksigner verify` passed. SHA-256: `21B4434E4CB0CF5E25D906473FFB9DA8DA1ACF4ADDFC1BA6C245E2017B2CFE4C` (test signer: `3c9329e1dbc3e9740a637ea66d8b2b8cde456d4c418fa80a2befe284f69decd1`) |
 | **Prior `6082ef4` Sideload Release APK (baseline)** | Superseded by Prompt 09 build | `120,146,782` bytes, SHA-256: `D2EF7CB688ABE6F8C2F6B5478CF93EAE0FADC46F932B952439815C6C4BA7659A` |
 | **Centered White-Background Logo** | `privacy-checker-logo.png` & `app/src/main/res/drawable-nodpi/app_logo.png` | `512×512` PNG, pure `#FFFFFF` background, centered shield (`72%` height) |
 | **Android Adaptive & Legacy Icons** | `app/src/main/res/mipmap-anydpi-v26/ic_launcher*.xml`, `mipmap-{mdpi..xxxhdpi}/ic_launcher*.png`, `values/colors.xml` | `432×432` transparent foreground (`52%` height inside `66dp` safe zone) + `#FFFFFF` background; verified clean margin across Circle, Rounded Square, and Square masks |
