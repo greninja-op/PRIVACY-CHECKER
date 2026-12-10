@@ -473,12 +473,13 @@ class GoldFixtureCorpusTest {
             return start
         }
 
-        // Method 5 (runGated): if-eqz (0x38, 2 words) + invoke BatteryManager(0) + invoke Interpreter.run(2) + invoke OkHttp(3) + return-void(0x0e)
+        // Method 5 (runGated): if-eqz (0x38, 2 words) + invoke BatteryManager(0) + move-result v0 + invoke Interpreter.run(2) with v0 + invoke OkHttp(3) + return-void(0x0e)
         val codeGated = writeCodeItem(
             shortArrayOf(
                 0x0038, 0x0002,
                 0x006E, 0x0000, 0x0000,
-                0x006E, 0x0002, 0x0000,
+                0x000A,
+                0x206E, 0x0002, 0x0001,
                 0x006E, 0x0003, 0x0000,
                 0x000E
             )

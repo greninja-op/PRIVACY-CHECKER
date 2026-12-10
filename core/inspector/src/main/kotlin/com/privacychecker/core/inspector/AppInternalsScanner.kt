@@ -19,6 +19,8 @@ import com.privacychecker.core.model.SigningIdentity
 import com.privacychecker.core.model.StaticDataflowEdge
 import com.privacychecker.core.model.ValidatedModelArtifact
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import java.io.ByteArrayOutputStream
@@ -53,7 +55,9 @@ object AppInternalsScanner {
         profileScope: String,
         installedSigningIdentity: SigningIdentity? = null,
         missingSplitNames: List<String> = emptyList(),
-        timeoutMs: Long = DEFAULT_TIMEOUT_MS
+        timeoutMs: Long = DEFAULT_TIMEOUT_MS,
+        maxTotalDecompressedBytes: Long = MAX_TOTAL_DECOMPRESSED_BYTES,
+        maxSingleAssetBytes: Int = ModelFormatValidators.MAX_MODEL_BYTES
     ): AppInternalsReport {
         val startedMs = System.currentTimeMillis()
         val runtime = Runtime.getRuntime()
@@ -121,8 +125,9 @@ object AppInternalsScanner {
                     ZipFile(file).use { zip ->
                         val manifestEntry = zip.getEntry("AndroidManifest.xml")
                         val manifestParsed = if (manifestEntry != null && manifestEntry.size in 1..SafeApkInspector.MAX_MANIFEST_BYTES) {
-                            readBounded(zip.getInputStream(manifestEntry), SafeApkInspector.MAX_MANIFEST_BYTES)?.let {
-                                BinaryXmlManifestParser.parse(it)
+                            readBounded(zip.getInputStream(manifestEntry), SafeApkInspector.MAX_MANIFEST_BYTES)?.let { bytes ->
+                                totalDecompressedBytes += bytes.size
+                                BinaryXmlManifestParser.parse(bytes)
                             }
                         } else null
 
@@ -158,6 +163,7 @@ object AppInternalsScanner {
                         val entries = zip.entries()
                         var entryCount = 0
                         while (entries.hasMoreElements()) {
+                            currentCoroutineContext().ensureActive()
                             if (++entryCount > MAX_ZIP_ENTRIES) {
                                 timedOutOrTruncated = true
                                 omissions += "Reached ZIP entry limit ($MAX_ZIP_ENTRIES) in ${named.displayName}."
@@ -176,12 +182,13 @@ object AppInternalsScanner {
 
                             when {
                                 lower.endsWith(".dex") && !lower.contains("/") -> {
-                                    if (totalDecompressedBytes + MAX_DEX_BYTES > MAX_TOTAL_DECOMPRESSED_BYTES) {
+                                    val remaining = (maxTotalDecompressedBytes - totalDecompressedBytes).coerceAtMost(MAX_DEX_BYTES.toLong()).toInt()
+                                    if (remaining <= 0) {
                                         timedOutOrTruncated = true
-                                        omissions += "Total decompression budget reached before $name."
+                                        omissions += "Size limit reached: total decompression budget exhausted before $name."
                                         continue
                                     }
-                                    val dexBytes = readBounded(zip.getInputStream(ze), MAX_DEX_BYTES)
+                                    val dexBytes = readBounded(zip.getInputStream(ze), remaining)
                                     if (dexBytes != null) {
                                         totalDecompressedBytes += dexBytes.size
                                         val dexRes = BoundedDexAnalyzer.analyzeDex(dexBytes, apkSha, splitName, name)
@@ -192,12 +199,20 @@ object AppInternalsScanner {
                                             dexRes.truncationReason?.let { boundaries += it }
                                         }
                                     } else {
-                                        omissions += "DEX $name exceeded $MAX_DEX_BYTES byte cap."
+                                        timedOutOrTruncated = true
+                                        omissions += "Size limit reached: DEX $name exceeded budget ($remaining bytes remaining)."
                                     }
                                 }
                                 lower.endsWith(".so") -> {
-                                    val elfBytes = readBounded(zip.getInputStream(ze), MAX_ELF_BYTES)
+                                    val remaining = (maxTotalDecompressedBytes - totalDecompressedBytes).coerceAtMost(MAX_ELF_BYTES.toLong()).toInt()
+                                    if (remaining <= 0) {
+                                        timedOutOrTruncated = true
+                                        omissions += "Size limit reached: total decompression budget exhausted before $name."
+                                        continue
+                                    }
+                                    val elfBytes = readBounded(zip.getInputStream(ze), remaining)
                                     if (elfBytes != null) {
+                                        totalDecompressedBytes += elfBytes.size
                                         val symbols = ModelFormatValidators.inspectElfNativeLibrarySymbols(elfBytes)
                                         if (symbols.isNotEmpty() || lower.contains("tflite") || lower.contains("executorch") || lower.contains("onnx")) {
                                             candidates += CandidateArtifact(
@@ -213,15 +228,19 @@ object AppInternalsScanner {
                                             )
                                             boundaries += "Native code inside $name was not disassembled."
                                         }
+                                    } else {
+                                        timedOutOrTruncated = true
+                                        omissions += "Size limit reached: native library $name exceeded budget ($remaining bytes remaining)."
                                     }
                                 }
                                 isCandidateAssetEntry(lower) -> {
-                                    if (totalDecompressedBytes + ModelFormatValidators.MAX_MODEL_BYTES > MAX_TOTAL_DECOMPRESSED_BYTES) {
+                                    val remaining = (maxTotalDecompressedBytes - totalDecompressedBytes).coerceAtMost(maxSingleAssetBytes.toLong()).toInt()
+                                    if (remaining <= 0) {
                                         timedOutOrTruncated = true
-                                        omissions += "Total decompression budget reached before $name."
+                                        omissions += "Size limit reached: total decompression budget exhausted before $name."
                                         continue
                                     }
-                                    val assetBytes = readBounded(zip.getInputStream(ze), ModelFormatValidators.MAX_MODEL_BYTES)
+                                    val assetBytes = readBounded(zip.getInputStream(ze), remaining)
                                     if (assetBytes != null) {
                                         totalDecompressedBytes += assetBytes.size
                                         val validated = ModelFormatValidators.inspectModelBytes(assetBytes, name, locator)
@@ -246,6 +265,9 @@ object AppInternalsScanner {
                                                 matchedDetail = "Filename matched model extension/stem but payload failed structural validation."
                                             )
                                         }
+                                    } else {
+                                        timedOutOrTruncated = true
+                                        omissions += "Size limit reached: asset $name exceeded budget ($remaining bytes remaining)."
                                     }
                                 }
                             }

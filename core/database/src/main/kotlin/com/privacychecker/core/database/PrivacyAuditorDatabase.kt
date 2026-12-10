@@ -21,7 +21,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ExternalEvidenceEntity::class
     ],
     version = 4,
-    exportSchema = false
+    exportSchema = true
 )
 abstract class PrivacyAuditorDatabase : RoomDatabase() {
     abstract fun appSnapshotDao(): AppSnapshotDao

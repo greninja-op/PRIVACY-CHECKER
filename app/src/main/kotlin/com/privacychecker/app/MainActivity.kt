@@ -371,6 +371,7 @@ private fun PrivacyCheckerRoot(
                     testOutcomes = state.testOutcomes.filter { it.packageName == pkg },
                     internalsReports = internalsReports,
                     isScanningInternals = isScanningInternals,
+                    bypassLan = state.bypassLan,
                     onScanInternals = { viewModel.scanAppInternals(pkg) },
                     onRecordRuntimeWindow = { window -> viewModel.recordRuntimeObservationWindow(pkg, window) },
                     onImportExternalEvidence = { externalEvidencePicker.launch(arrayOf("application/json", "*/*")) },

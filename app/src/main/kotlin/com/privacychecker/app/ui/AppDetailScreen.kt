@@ -25,6 +25,7 @@ fun AppDetailScreen(
     testOutcomes: List<UserTestOutcome>,
     internalsReports: List<AppInternalsReport> = emptyList(),
     isScanningInternals: Boolean = false,
+    bypassLan: Boolean = false,
     onScanInternals: () -> Unit = {},
     onRecordRuntimeWindow: (RuntimeConditionWindow) -> Unit = {},
     onImportExternalEvidence: () -> Unit = {},
@@ -154,6 +155,7 @@ fun AppDetailScreen(
                     rules = rules,
                     testOutcomes = testOutcomes,
                     latestInternalsReport = internalsReports.firstOrNull(),
+                    bypassLan = bypassLan,
                     onOpenSettings = onOpenSettings,
                     onCreateRule = onCreateRule,
                     onStartComparison = onStartComparison
@@ -319,6 +321,7 @@ private fun ControlsTab(
     rules: List<FirewallRule>,
     testOutcomes: List<UserTestOutcome>,
     latestInternalsReport: AppInternalsReport?,
+    bypassLan: Boolean = false,
     onOpenSettings: (SettingsActionType) -> Unit,
     onCreateRule: (RuleScope, RuleTargetType, String?, String, String, Int?, String?) -> Unit,
     onStartComparison: () -> Unit
@@ -381,7 +384,11 @@ private fun ControlsTab(
         }
         item {
             Text(
-                text = "What this stops: routed IPv4/IPv6 TCP & UDP flows owned by UID ${app.uid} (terminating matching existing TCP/UDP sessions and blocking new ones). What might break: login, feeds, messaging, or media if core services share connections. Undo anytime in Rules or Guided Test.",
+                text = if (bypassLan) {
+                    "LAN bypass is ON (API 33+): private/LAN subnets (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, fc00::/7, fe80::/10) are excluded from the TUN. An App Offline rule will NOT cover excluded LAN destinations."
+                } else {
+                    "What this stops: routed IPv4/IPv6 TCP & UDP flows (including LAN) owned by UID ${app.uid}. What might break: login, feeds, messaging, or media if core services share connections. Undo anytime in Rules or Guided Test."
+                },
                 style = MaterialTheme.typography.bodySmall
             )
         }

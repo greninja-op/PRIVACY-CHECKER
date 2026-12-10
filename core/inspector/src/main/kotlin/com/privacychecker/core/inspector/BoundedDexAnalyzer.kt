@@ -246,24 +246,21 @@ object BoundedDexAnalyzer {
                             break
                         }
                         val firstSignal = insns.signals.firstOrNull()
-                        val sourceCategory = firstSignal?.second ?: if (insns.constStrings.any { it.contains("http") || it.contains("server") }) {
-                            SignalSourceCategory.SERVER_PROVIDED_CONTEXT
-                        } else {
-                            SignalSourceCategory.APP_GENERATED_EVENT
-                        }
-                        val sourceSymbol = firstSignal?.first ?: insns.constStrings.firstOrNull { it.length in 3..64 } ?: "App-owned feature input"
+                        val sourceCategory = firstSignal?.second ?: SignalSourceCategory.UNKNOWN
+                        val sourceSymbol = firstSignal?.first ?: "Unresolved input source"
                         val targetComponent = insns.mlExecs.firstOrNull()
                             ?: insns.serializers.firstOrNull()
                             ?: insns.networkCalls.firstOrNull()
-                            ?: "Local consumer"
+                            ?: insns.persistenceCalls.firstOrNull()
+                            ?: "Unknown target"
                         val isNonMl = !hasMlExec && insns.mlLoads.isEmpty()
                         val confidence = when {
-                            insns.hasConditionalBranch -> StaticEdgeConfidence.CONDITIONAL
-                            firstSignal == null && hasMlExec -> StaticEdgeConfidence.UNRESOLVED
-                            else -> StaticEdgeConfidence.DIRECT
+                            insns.hasProvenDefUse && insns.hasConditionalBranch -> StaticEdgeConfidence.CONDITIONAL
+                            insns.hasProvenDefUse -> StaticEdgeConfidence.DIRECT
+                            else -> StaticEdgeConfidence.UNRESOLVED
                         }
                         val unresolvedBoundary = when {
-                            firstSignal == null && hasMlExec -> "Input source binding not resolved inside this method"
+                            !insns.hasProvenDefUse -> "Co-occurrence in same method without proven register def-use binding"
                             insns.networkCalls.isNotEmpty() -> "Payload fields over TLS/socket remain opaque without runtime receipt"
                             else -> null
                         }
@@ -273,13 +270,13 @@ object BoundedDexAnalyzer {
                             sourceSymbol = sourceSymbol,
                             transformOrBuilder = "${methodSig.className}->${methodSig.methodName}",
                             targetComponent = targetComponent,
-                            localConsumer = if (!hasNet) "In-app state / UI consumer" else null,
+                            localConsumer = null,
                             persistenceTarget = insns.persistenceCalls.firstOrNull(),
                             serializerOrTransport = insns.networkCalls.firstOrNull() ?: insns.serializers.firstOrNull(),
                             triggerHook = triggerHook,
                             confidence = confidence,
                             isNonMlHeuristicOrTelemetry = isNonMl,
-                            isInferredRelationship = confidence == StaticEdgeConfidence.UNRESOLVED,
+                            isInferredRelationship = !insns.hasProvenDefUse,
                             unresolvedBoundary = unresolvedBoundary,
                             locator = EvidenceLocator(
                                 apkDigestSha256 = apkDigestSha256,
@@ -289,9 +286,14 @@ object BoundedDexAnalyzer {
                                 methodOffset = method.codeOff
                             ),
                             purpose = InternalsPurpose.UNKNOWN,
-                            status = InternalsEvidenceStatus.STATED_STATIC_PATH,
+                            status = if (insns.hasProvenDefUse) {
+                                InternalsEvidenceStatus.STATED_STATIC_PATH
+                            } else {
+                                InternalsEvidenceStatus.FOUND_IN_CODE
+                            },
                             summary = buildString {
-                                append(if (isNonMl) "Non-ML path: " else "ML path: ")
+                                if (!insns.hasProvenDefUse) append("Inferred co-occurrence: ")
+                                else append(if (isNonMl) "Non-ML path: " else "ML path: ")
                                 append(sourceSymbol)
                                 append(" -> ")
                                 append(methodSig.methodName)
@@ -338,7 +340,8 @@ object BoundedDexAnalyzer {
         val serializers: List<String>,
         val persistenceCalls: List<String>,
         val constStrings: List<String>,
-        val hasConditionalBranch: Boolean
+        val hasConditionalBranch: Boolean,
+        val hasProvenDefUse: Boolean
     )
 
     private fun analyzeCodeItem(
@@ -356,7 +359,7 @@ object BoundedDexAnalyzer {
         val insnsStart = codeOff + 16
         val safeWords = minOf(insnsSizeWords, MAX_INSNS_PER_METHOD)
         if (safeWords <= 0 || insnsStart.toLong() + safeWords.toLong() * 2L > limit) {
-            return MethodCodeInsights(emptyList(), emptyList(), emptyList(), emptyList(), emptyList(), emptyList(), emptyList(), false)
+            return MethodCodeInsights(emptyList(), emptyList(), emptyList(), emptyList(), emptyList(), emptyList(), emptyList(), false, false)
         }
 
         val signals = ArrayList<Pair<String, SignalSourceCategory>>(2)
@@ -367,6 +370,9 @@ object BoundedDexAnalyzer {
         val persistence = ArrayList<String>(2)
         val constStrings = ArrayList<String>(4)
         var hasBranch = false
+        var hasProvenDefUse = false
+        var lastInvokeWasSignal = false
+        val taintedRegs = HashSet<Int>(8)
 
         var wordIdx = 0
         while (wordIdx < safeWords) {
@@ -376,49 +382,94 @@ object BoundedDexAnalyzer {
             if (width <= 0 || wordIdx + width > safeWords) break
 
             when (opcode) {
+                0x01, 0x04, 0x07 -> { // move vA, vB
+                    val dst = (unit ushr 8) and 0x0F
+                    val src = (unit ushr 12) and 0x0F
+                    if (taintedRegs.contains(src)) taintedRegs.add(dst) else taintedRegs.remove(dst)
+                    lastInvokeWasSignal = false
+                }
+                0x0A, 0x0B, 0x0C -> { // move-result* vAA
+                    val dst = (unit ushr 8) and 0xFF
+                    if (lastInvokeWasSignal) taintedRegs.add(dst) else taintedRegs.remove(dst)
+                    lastInvokeWasSignal = false
+                }
                 0x1A -> { // const-string vAA, string@BBBB
+                    val dst = (unit ushr 8) and 0xFF
+                    taintedRegs.remove(dst)
                     val strIdx = buf.getShort(insnsStart + (wordIdx + 1) * 2).toInt() and 0xFFFF
                     strings[strIdx]?.let { if (constStrings.size < 8) constStrings += it }
+                    lastInvokeWasSignal = false
                 }
                 0x1B -> { // const-string/jumbo vAA, string@BBBBBBBB
+                    val dst = (unit ushr 8) and 0xFF
+                    taintedRegs.remove(dst)
                     if (wordIdx + 2 < safeWords) {
                         val strIdx = buf.getInt(insnsStart + (wordIdx + 1) * 2)
                         strings[strIdx]?.let { if (constStrings.size < 8) constStrings += it }
                     }
+                    lastInvokeWasSignal = false
                 }
                 in 0x32..0x3D -> { // if-eq..if-lez
                     hasBranch = true
+                    lastInvokeWasSignal = false
                 }
                 in 0x6E..0x72, in 0x74..0x78 -> { // invoke-* and invoke-*/range
                     val mIdx = buf.getShort(insnsStart + (wordIdx + 1) * 2).toInt() and 0xFFFF
+                    val argRegs = extractInvokeArgRegs(opcode, unit, buf, insnsStart + (wordIdx + 2) * 2)
                     val sig = readMethodSignature(strings, buf, limit, typeIdsSize, typeIdsOff, methodIdsSize, methodIdsOff, mIdx)
+                    lastInvokeWasSignal = false
                     if (sig != null) {
                         val full = "${sig.className}->${sig.methodName}"
-                        SIGNAL_APIS.firstOrNull { sig.className.startsWith(it.first) }?.let {
-                            signals += full to it.second
+                        val sigMatch = SIGNAL_APIS.firstOrNull { sig.className.startsWith(it.first) }
+                        if (sigMatch != null) {
+                            signals += full to sigMatch.second
+                            lastInvokeWasSignal = true
                         }
                         if (ML_LOAD_SYMBOLS.any { sig.className.startsWith(it.first) && sig.methodName.startsWith(it.second) }) {
                             mlLoads += full
                         }
-                        if (ML_EXEC_SYMBOLS.any { sig.className.startsWith(it.first) && sig.methodName == it.second }) {
-                            mlExecs += full
+                        val isMlExec = ML_EXEC_SYMBOLS.any { sig.className.startsWith(it.first) && sig.methodName == it.second }
+                        val isNet = NETWORK_SYMBOLS.any { sig.className.startsWith(it.first) && sig.methodName == it.second }
+                        val isSer = SERIALIZER_SYMBOLS.any { sig.className.startsWith(it.first) && sig.methodName.startsWith(it.second) }
+                        val isPers = PERSISTENCE_SYMBOLS.any { sig.className.startsWith(it.first) && sig.methodName.startsWith(it.second) }
+                        if (isMlExec) mlExecs += full
+                        if (isNet) netCalls += full
+                        if (isSer) serializers += full
+                        if (isPers) persistence += full
+                        if ((isMlExec || isNet || isSer || isPers) && argRegs.any { taintedRegs.contains(it) }) {
+                            hasProvenDefUse = true
                         }
-                        if (NETWORK_SYMBOLS.any { sig.className.startsWith(it.first) && sig.methodName == it.second }) {
-                            netCalls += full
-                        }
-                        if (SERIALIZER_SYMBOLS.any { sig.className.startsWith(it.first) && sig.methodName.startsWith(it.second) }) {
-                            serializers += full
-                        }
-                        if (PERSISTENCE_SYMBOLS.any { sig.className.startsWith(it.first) && sig.methodName.startsWith(it.second) }) {
-                            persistence += full
+                        if (isSer && argRegs.isNotEmpty() && argRegs.any { taintedRegs.contains(it) }) {
+                            // Serializer output propagates taint to receiver object (argRegs[0])
+                            taintedRegs.add(argRegs[0])
                         }
                     }
+                }
+                else -> {
+                    lastInvokeWasSignal = false
                 }
             }
             wordIdx += width
         }
 
-        return MethodCodeInsights(signals, mlLoads, mlExecs, netCalls, serializers, persistence, constStrings, hasBranch)
+        return MethodCodeInsights(signals, mlLoads, mlExecs, netCalls, serializers, persistence, constStrings, hasBranch, hasProvenDefUse)
+    }
+
+    private fun extractInvokeArgRegs(opcode: Int, unit: Int, buf: ByteBuffer, word2Off: Int): List<Int> {
+        if (word2Off + 2 > buf.limit()) return emptyList()
+        val word2 = buf.getShort(word2Off).toInt() and 0xFFFF
+        return if (opcode in 0x74..0x78) {
+            val count = (unit ushr 8) and 0xFF
+            if (count <= 0 || count > 32) emptyList() else (word2 until (word2 + count)).toList()
+        } else {
+            val count = (unit ushr 12) and 0x0F
+            val vA = (unit ushr 8) and 0x0F
+            val vC = word2 and 0x0F
+            val vD = (word2 ushr 4) and 0x0F
+            val vE = (word2 ushr 8) and 0x0F
+            val vF = (word2 ushr 12) and 0x0F
+            listOf(vC, vD, vE, vF, vA).take(count.coerceAtMost(5))
+        }
     }
 
     private fun dalvikOpcodeWidthWords(opcode: Int, bytes: ByteArray, off: Int, limit: Int): Int {

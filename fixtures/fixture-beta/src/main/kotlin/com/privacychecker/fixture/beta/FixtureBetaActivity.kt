@@ -9,6 +9,7 @@ import android.widget.TextView
 import com.privacychecker.fixture.synthetictracker.NoOpMarker
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.UUID
 import kotlin.concurrent.thread
 
 /**
@@ -29,14 +30,16 @@ class FixtureBetaActivity : Activity() {
             setOnClickListener {
                 val host = hostInput.text.toString().trim().ifEmpty { "10.0.2.2" }
                 val base = if (host.contains(':') && !host.startsWith("[")) "[$host]" else host
+                val runId = UUID.randomUUID().toString().take(8)
                 thread {
                     val code = runCatching {
-                        val c = URL("http://$base:8080/api/beta-health").openConnection() as HttpURLConnection
+                        val c = URL("http://$base:8080/api/beta-health?run_id=$runId").openConnection() as HttpURLConnection
+                        c.setRequestProperty("X-Run-Id", runId)
                         c.connectTimeout = 2000
                         c.readTimeout = 2000
                         c.responseCode.toString()
                     }.getOrElse { it.javaClass.simpleName }
-                    runOnUiThread { status.text = "Beta HTTP ($host) result=$code" }
+                    runOnUiThread { status.text = "Beta HTTP ($host) run_id=$runId result=$code" }
                 }
             }
         }

@@ -25,7 +25,11 @@ class TunnelAndroidRuntimeTest {
             systemDnsProvider = { emptyList() }
         )
         assertEquals(BuildConfig.FIRESTACK_ENABLED, FirestackEngineSpec.isFirestackBundledInBuild)
-        assertEquals(BuildConfig.FIRESTACK_ENABLED, primary.supportsFullTcpForwarding)
+        if (BuildConfig.FIRESTACK_ENABLED) {
+            assertTrue(primary.engineName.contains("Firestack", ignoreCase = true))
+        } else {
+            assertTrue(primary is LocalSocketProxyTunEngine)
+        }
 
         val fallback = TunnelEngineFactory.createFallback(
             attributionResolver = resolver,
@@ -33,6 +37,7 @@ class TunnelAndroidRuntimeTest {
             monitorOnlyProvider = { true },
             networkTransportProvider = { "Wi-Fi" }
         )
+        assertTrue(fallback is LocalSocketProxyTunEngine)
         assertTrue(fallback.supportsFullTcpForwarding)
     }
 
