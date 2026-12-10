@@ -264,8 +264,12 @@ fun ActivityScreen(
                     Text("${flow.protocol.name}/${flow.ipFamily.name} -> ${flow.hostname ?: flow.destinationIp}:${flow.destinationPort}", style = MaterialTheme.typography.bodySmall)
                     Text("Hostname evidence: ${flow.hostnameEvidence.displayLabel} | Attribution: ${flow.attributionStatus.displayLabel}", style = MaterialTheme.typography.bodySmall)
                     Text("Decision: ${flow.decision.displayLabel} — ${flow.decisionReason}", style = MaterialTheme.typography.bodySmall)
-                    if (flow.echObserved) {
-                        Text("TLS ECH observed: inner SNI encrypted; payload contents unknown.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary)
+                    if (flow.echObserved || flow.hostnameEvidence == HostnameEvidenceType.TLS_OUTER_SNI_WITH_ECH) {
+                        Text(
+                            "ECH extension present. Inner hostname unverified (outer SNI cannot confirm inner host; can also be GREASE).",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.tertiary
+                        )
                     }
                     Text("Hits: ${flow.hitCount} | Out ${flow.bytesOut}B / In ${flow.bytesIn}B", style = MaterialTheme.typography.labelSmall)
                 }

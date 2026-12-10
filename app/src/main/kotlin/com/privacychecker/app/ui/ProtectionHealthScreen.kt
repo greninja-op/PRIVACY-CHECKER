@@ -122,6 +122,37 @@ fun ProtectionHealthScreen(
                 }
             }
 
+            health.coverageBreakdown?.let { cov ->
+                item {
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("Coverage Breakdown", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text("Routed traffic: ${cov.routedTrafficScope}", style = MaterialTheme.typography.bodySmall)
+                            Text("Observed attribution: ${cov.observedAttributionSummary}", style = MaterialTheme.typography.bodySmall)
+                            Text("Excluded routes: ${cov.excludedRoutesSummary}", style = MaterialTheme.typography.bodySmall)
+                            Text("Current profile: ${cov.currentProfileSummary}", style = MaterialTheme.typography.bodySmall)
+                            Text("Work profile: ${cov.workProfileStatus}", style = MaterialTheme.typography.bodySmall)
+                            Text("Private Space: ${cov.privateSpaceStatus}", style = MaterialTheme.typography.bodySmall)
+                            Text("Unavailable paths: ${cov.unavailablePathsSummary}", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+            }
+
+            if (health.capabilityStatuses.isNotEmpty()) {
+                item {
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("Device Capability Status", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            health.capabilityStatuses.forEach { cap ->
+                                Text("${cap.feature}: ${cap.status.displayLabel}", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                                Text(cap.detail, style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+                }
+            }
+
             item {
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {

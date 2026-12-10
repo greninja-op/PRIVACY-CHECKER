@@ -8,9 +8,11 @@ import android.content.IntentFilter
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
+import android.net.VpnService
 import android.os.Build
 import android.os.Process
 import android.os.SystemClock
+import android.os.UserManager
 import android.provider.OpenableColumns
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
@@ -19,9 +21,11 @@ import com.privacychecker.core.database.PrivacyAuditorDatabase
 import com.privacychecker.core.database.PrivacyAuditorRepository
 import com.privacychecker.core.database.RedactedReportExporter
 import com.privacychecker.core.inspector.AppInternalsScanner
+import com.privacychecker.core.inspector.LocalThreatRulePackStore
 import com.privacychecker.core.inspector.NamedApkFile
 import com.privacychecker.core.inspector.PackageInventoryScanner
 import com.privacychecker.core.inspector.PackageVisibilityDiagnostics
+import com.privacychecker.core.inspector.PreInstallAuditEngine
 import com.privacychecker.core.inspector.SafeApkInspector
 import com.privacychecker.core.inspector.SplitApkValidationException
 import android.os.Handler
@@ -416,6 +420,146 @@ class PrivacyAuditorViewModel(application: Application) : AndroidViewModel(appli
         }
     }
 
+    private var preInstallJob: kotlinx.coroutines.Job? = null
+    private val _preInstallStage = MutableStateFlow<String?>(null)
+    val preInstallStage: StateFlow<String?> = _preInstallStage.asStateFlow()
+
+    private val _activePreInstallAudit = MutableStateFlow<PreInstallAuditReport?>(null)
+    val activePreInstallAudit: StateFlow<PreInstallAuditReport?> = _activePreInstallAudit.asStateFlow()
+
+    @Volatile
+    private var lastCheckedScan: com.privacychecker.core.inspector.ApkStaticScanResult? = null
+    @Volatile
+    private var lastCheckedInternals: AppInternalsReport? = null
+    @Volatile
+    private var lastCheckedDigests: Map<String, String> = emptyMap()
+
+    fun checkApkBeforeInstall(uri: Uri) {
+        preInstallJob?.cancel()
+        preInstallJob = viewModelScope.launch {
+            val ctx = getApplication<Application>()
+            val tempFile = File(ctx.cacheDir, "precheck_${System.currentTimeMillis()}.apk")
+            try {
+                _activePreInstallAudit.value = null
+                _preInstallStage.value = "Verifying file"
+                val displayName = resolveDisplayName(uri) ?: "candidate.apk"
+                val copied = withContext(Dispatchers.IO) {
+                    ctx.contentResolver.openInputStream(uri)?.use { stream ->
+                        apkInspector.copyBoundedStreamToTempFile(stream, tempFile)
+                    } ?: false
+                }
+                if (!copied) {
+                    statusMsg.value = "Check APK aborted: unreadable or exceeds 256 MB safety limit."
+                    _preInstallStage.value = null
+                    return@launch
+                }
+
+                _preInstallStage.value = "Inspecting capabilities"
+                val scanResult = withContext(Dispatchers.IO) {
+                    apkInspector.validateAndInspectSplitApks(listOf(NamedApkFile(tempFile, displayName)))
+                }
+
+                _preInstallStage.value = "Reviewing code evidence"
+                val pkg = scanResult.parsedManifest?.packageName ?: "unknown.package"
+                val verName = scanResult.parsedManifest?.versionName ?: "unknown"
+                val verCode = scanResult.parsedManifest?.versionCode ?: 0L
+                val internalsReport = withContext(Dispatchers.IO) {
+                    runCatching {
+                        AppInternalsScanner.inspectInstalledOrImportedApks(
+                            apkEntries = listOf(NamedApkFile(tempFile, displayName)),
+                            packageNameHint = pkg,
+                            appLabelHint = displayName,
+                            versionNameHint = verName,
+                            versionCodeHint = verCode,
+                            profileScope = "Pre-install (not installed)"
+                        )
+                    }.getOrNull()
+                }
+                val sha256 = withContext(Dispatchers.IO) {
+                    val md = java.security.MessageDigest.getInstance("SHA-256")
+                    tempFile.inputStream().use { s ->
+                        val buf = ByteArray(8192)
+                        while (true) {
+                            val r = s.read(buf)
+                            if (r <= 0) break
+                            md.update(buf, 0, r)
+                        }
+                    }
+                    md.digest().joinToString("") { "%02x".format(it) }
+                }
+                val digests = mapOf("base.apk" to sha256)
+                lastCheckedScan = scanResult
+                lastCheckedInternals = internalsReport
+                lastCheckedDigests = digests
+
+                _activePreInstallAudit.value = PreInstallAuditEngine.audit(
+                    scanResult = scanResult,
+                    internalsReport = internalsReport,
+                    artifactDigests = digests
+                )
+            } catch (_: kotlinx.coroutines.CancellationException) {
+                statusMsg.value = "Pre-install APK check cancelled."
+            } catch (t: Throwable) {
+                statusMsg.value = "Pre-install APK check failed safely: ${t.message}"
+            } finally {
+                tempFile.delete()
+                _preInstallStage.value = null
+            }
+        }
+    }
+
+    fun cancelPreInstallAudit() {
+        preInstallJob?.cancel()
+        _preInstallStage.value = null
+    }
+
+    fun dismissPreInstallAudit() {
+        preInstallJob?.cancel()
+        _preInstallStage.value = null
+        _activePreInstallAudit.value = null
+    }
+
+    fun importBehaviorLabReport(uri: Uri) {
+        val scan = lastCheckedScan ?: return
+        viewModelScope.launch {
+            val ctx = getApplication<Application>()
+            try {
+                val jsonText = withContext(Dispatchers.IO) {
+                    ctx.contentResolver.openInputStream(uri)?.use { stream ->
+                        val out = java.io.ByteArrayOutputStream()
+                        val buf = ByteArray(8192)
+                        var remaining = 1024 * 1024
+                        while (remaining > 0) {
+                            val n = stream.read(buf, 0, minOf(buf.size, remaining))
+                            if (n <= 0) break
+                            out.write(buf, 0, n)
+                            remaining -= n
+                        }
+                        String(out.toByteArray(), Charsets.UTF_8)
+                    }
+                } ?: run {
+                    statusMsg.value = "Lab report import failed: unreadable file."
+                    return@launch
+                }
+                val lab = Json { ignoreUnknownKeys = true }.decodeFromString(BehaviorLabReport.serializer(), jsonText)
+                val updated = PreInstallAuditEngine.audit(
+                    scanResult = scan,
+                    internalsReport = lastCheckedInternals,
+                    artifactDigests = lastCheckedDigests,
+                    labReport = lab
+                )
+                _activePreInstallAudit.value = updated
+                statusMsg.value = if (updated.importedLabReport != null) {
+                    "Attached verified behavior lab report for ${updated.packageName}."
+                } else {
+                    "Rejected behavior lab report: SHA-256 or schema mismatch."
+                }
+            } catch (t: Throwable) {
+                statusMsg.value = "Rejected invalid lab report: ${t.message}"
+            }
+        }
+    }
+
     fun importApkUri(uri: Uri) {
         viewModelScope.launch {
             scanningFlag.value = true
@@ -722,6 +866,63 @@ class PrivacyAuditorViewModel(application: Application) : AndroidViewModel(appli
             RecoveryActionType.NONE -> if (vpn.state.isEnforcing) "Local forwarding and deterministic rule evaluation are healthy." else "Start Monitor or Enforce Rules from Activity."
         }
 
+        val userManager = getApplication<Application>().getSystemService(Context.USER_SERVICE) as? UserManager
+        val profileCount = runCatching { userManager?.userProfiles?.size ?: 1 }.getOrDefault(1)
+        val currentUserId = Process.myUserHandle().hashCode()
+        val workProfileStatus = if (profileCount > 1) {
+            "Multiple user/work profiles detected ($profileCount). Each profile runs an independent VPN scope; pause Work Profile in Android Settings to suspend work apps."
+        } else {
+            "No secondary/work profile active on this user. Work Profile isolation is unavailable unless provisioned."
+        }
+        val privateSpaceStatus = if (Build.VERSION.SDK_INT >= 35) {
+            "Android 15+ Private Space supported by OS; when locked/hidden it uses a separate profile scope outside this profile's VPN."
+        } else {
+            "Unavailable on Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}); Private Space requires Android 15+ (API 35+)."
+        }
+
+        val attributedCount = flows.count { it.attributionStatus == UidAttributionStatus.UNIQUE_OWNER }
+        val coverageBreakdown = DeviceCoverageBreakdown(
+            routedTrafficScope = "Routed IPv4 & IPv6 TCP/UDP entering local TUN (${vpn.engineName})",
+            observedAttributionSummary = "$attributedCount unique-owner flow(s), $attributionGaps unknown-owner flow(s), $unresolvedHosts unresolved-host flow(s)",
+            excludedRoutesSummary = if (bypassLan) {
+                "RFC1918/link-local/ULA LAN subnets bypassed (API 33+ route exclusion active)"
+            } else {
+                "No LAN exclusion (LAN routed through local TUN)"
+            },
+            currentProfileSummary = "User $currentUserId (single-profile VPN scope)",
+            workProfileStatus = workProfileStatus,
+            privateSpaceStatus = privateSpaceStatus,
+            unavailablePathsSummary = "Loopback (127.0.0.1 / ::1), Binder IPC, other profiles, and privileged system daemons bypass VpnService. Encrypted payloads (TLS/QUIC/ECH) remain opaque."
+        )
+
+        val vpnConsentGranted = runCatching { VpnService.prepare(getApplication()) == null }.getOrDefault(false)
+        val capabilityStatuses = listOf(
+            DeviceCapabilityStatus(
+                feature = "Local VPN Firewall",
+                status = when {
+                    !vpnConsentGranted -> CapabilityStatus.NEEDS_ANDROID_CONSENT
+                    !vpn.engineAvailable && vpn.state != VpnEnforcementState.STOPPED -> CapabilityStatus.LIMITED_COVERAGE
+                    else -> CapabilityStatus.AVAILABLE
+                },
+                detail = if (vpnConsentGranted) "Android VPN consent granted (${vpn.engineName})." else "Tap Monitor or Enforce Rules to grant Android VPN consent."
+            ),
+            DeviceCapabilityStatus(
+                feature = "TLS / QUIC / ECH Payload Inspection",
+                status = CapabilityStatus.LIMITED_COVERAGE,
+                detail = "Encrypted payloads remain opaque; ECH outer SNI does not verify inner hostnames and QUIC SNI is unavailable on gVisor socket path."
+            ),
+            DeviceCapabilityStatus(
+                feature = "Loopback & Binder IPC Interception",
+                status = CapabilityStatus.UNAVAILABLE_ON_DEVICE,
+                detail = "Stock VpnService cannot intercept 127.0.0.1 loopback, Binder IPC, or privileged system daemons without root."
+            ),
+            DeviceCapabilityStatus(
+                feature = "Android Private Space",
+                status = if (Build.VERSION.SDK_INT >= 35) CapabilityStatus.AVAILABLE else CapabilityStatus.UNAVAILABLE_ON_DEVICE,
+                detail = privateSpaceStatus
+            )
+        )
+
         return ProtectionHealthSummary(
             headline = headline,
             vpnState = vpn.state,
@@ -732,7 +933,7 @@ class PrivacyAuditorViewModel(application: Application) : AndroidViewModel(appli
             ruleApplyStatus = vpn.applyStatus,
             activeRuleCount = activeRules,
             lockdownStatus = vpn.lockdown,
-            profileScope = "User ${Process.myUserHandle().hashCode()} (current profile only)",
+            profileScope = "User $currentUserId (current profile only)",
             trafficFamiliesScope = "Routed IPv4 & IPv6 TCP/UDP (excludes loopback & privileged daemons)",
             lanScope = if (bypassLan) "LAN subnets bypassed (API 33+)" else "LAN routed through local TUN",
             attributionGapCount = attributionGaps,
@@ -741,7 +942,9 @@ class PrivacyAuditorViewModel(application: Application) : AndroidViewModel(appli
             recentFlowCount = flows.size,
             lastDegradationReason = vpn.lastDegradation,
             recommendedAction = recommendedAction,
-            actionGuidance = guidance
+            actionGuidance = guidance,
+            coverageBreakdown = coverageBreakdown,
+            capabilityStatuses = capabilityStatuses
         )
     }
 

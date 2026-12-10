@@ -84,7 +84,8 @@ class FirestackTunnelEngine(
     @Volatile
     private var currentSystemDnsIps: List<String> = emptyList()
 
-    private val dnsCandidateCache = ConcurrentHashMap<String, DnsCacheEntry>()
+    private val dnsCache = ScopedDnsAssociationCache(MAX_DNS_CACHE_ENTRIES)
+    private val recentQueryOwners = ConcurrentHashMap<String, Int>()
     private val activeFlows = ConcurrentHashMap<String, ActiveFlowMeta>()
     @Volatile
     private var activeRulesSnapshot: List<FirewallRule> = emptyList()
@@ -131,6 +132,7 @@ class FirestackTunnelEngine(
 
     override fun onSystemDnsUpdated(dnsIps: List<String>) {
         currentSystemDnsIps = dnsIps
+        dnsCache.onNetworkTransition()
         val t = tunnel ?: return
         if (running.get()) {
             applySystemDns(t, dnsIps)
@@ -201,7 +203,8 @@ class FirestackTunnelEngine(
         tunnel = null
         runCatching { t?.disconnect() }
         activeFlows.clear()
-        dnsCandidateCache.clear()
+        dnsCache.clear()
+        recentQueryOwners.clear()
         activeProtector = null
         activeCallbacks = null
     }
@@ -219,26 +222,20 @@ class FirestackTunnelEngine(
 
     private fun putDnsCandidate(ipsCsv: String?, qname: String?, ttlSeconds: Long) {
         val host = qname?.trim()?.trimEnd('.')?.lowercase()?.takeIf { it.isNotEmpty() } ?: return
+        val ownerUid = recentQueryOwners[host] ?: -1
         val rawIps = ipsCsv?.split(',').orEmpty()
-        val expiresAt = System.currentTimeMillis() + (ttlSeconds.coerceAtLeast(30L) * 1000L)
-        if (dnsCandidateCache.size > MAX_DNS_CACHE_ENTRIES) {
-            dnsCandidateCache.clear()
-        }
         rawIps.forEach { token ->
             val ip = EndpointParser.parseHostPort(token)?.ip
             if (!ip.isNullOrEmpty() && ip != "0.0.0.0" && ip != "::") {
-                dnsCandidateCache[ip.lowercase()] = DnsCacheEntry(host, expiresAt)
+                dnsCache.record(ownerUid = ownerUid, ip = ip, qname = host, ttlSeconds = ttlSeconds)
             }
         }
     }
 
-    private fun lookupDnsCandidate(ip: String): String? {
-        val entry = dnsCandidateCache[ip.lowercase()] ?: return null
-        if (entry.expiresAtMs < System.currentTimeMillis()) {
-            dnsCandidateCache.remove(ip.lowercase(), entry)
-            return null
-        }
-        return entry.hostname
+    private fun lookupDnsCandidate(ownerUid: Int, ip: String): ScopedDnsLookupResult {
+        val scoped = dnsCache.lookup(ownerUid, ip)
+        if (scoped.evidence != HostnameEvidenceType.NONE) return scoped
+        return if (ownerUid >= 0) dnsCache.lookup(-1, ip) else scoped
     }
 
     private fun resolveAttribution(protocol: Int, uid: Int, src: String, dst: String): UidAttributionResult {
@@ -318,13 +315,17 @@ class FirestackTunnelEngine(
             }
 
             val attribution = resolveAttribution(protocol, uid, srcStr, dstStr)
-            val candidateDomain = EndpointParser.firstDomainFromCsv(domStr)
+            val firestackDomain = EndpointParser.firstDomainFromCsv(domStr)
                 ?: EndpointParser.firstDomainFromCsv(probDomStr)
-                ?: lookupDnsCandidate(resolvedDstIp)
-            val evidence = if (candidateDomain != null) {
-                HostnameEvidenceType.DNS_CANDIDATE
-            } else {
-                HostnameEvidenceType.NONE
+            val scopedLookup = lookupDnsCandidate(attribution.uid, resolvedDstIp)
+            val candidateDomain = firestackDomain ?: scopedLookup.hostname
+            val evidence = when {
+                scopedLookup.evidence == HostnameEvidenceType.DNS_AMBIGUOUS && firestackDomain == null ->
+                    HostnameEvidenceType.DNS_AMBIGUOUS
+                candidateDomain != null ->
+                    HostnameEvidenceType.DNS_CANDIDATE
+                else ->
+                    HostnameEvidenceType.NONE
             }
 
             val eval = FirewallRuleEngine.evaluate(
@@ -339,10 +340,12 @@ class FirestackTunnelEngine(
             )
 
             val cid = "fs-${cidCounter.getAndIncrement()}"
-            val reason = if (transportProto == TransportProtocol.UDP && dstPort == 443 && candidateDomain == null && !eval.blocked) {
-                "${eval.reason} (UDP/443 probable QUIC: SNI/payload opaque without QUIC decryption.)"
-            } else {
-                eval.reason
+            val reason = when {
+                transportProto == TransportProtocol.UDP && dstPort == 443 && candidateDomain == null && !eval.blocked ->
+                    "${eval.reason} (UDP/443 probable QUIC: TLS/QUIC inner SNI inspection unavailable on gVisor socket path.)"
+                transportProto == TransportProtocol.TCP && dstPort == 443 && !eval.blocked ->
+                    "${eval.reason} (TCP/443: TLS inner SNI/ECH payload inspection unavailable on gVisor socket path.)"
+                else -> eval.reason
             }
 
             val now = System.currentTimeMillis()
@@ -458,13 +461,23 @@ class FirestackTunnelEngine(
             }
 
             if (qname.isNotEmpty()) {
+                val queryOwnerKnown = attribution.status == UidAttributionStatus.UNIQUE_OWNER && attribution.uid >= 0
+                if (queryOwnerKnown) {
+                    if (recentQueryOwners.size > MAX_DNS_CACHE_ENTRIES) recentQueryOwners.clear()
+                    recentQueryOwners[qname] = attribution.uid
+                }
+                val queryEvidence = if (queryOwnerKnown) {
+                    HostnameEvidenceType.DNS_QUERY_ATTRIBUTED
+                } else {
+                    HostnameEvidenceType.DNS_CANDIDATE
+                }
                 val eval = FirewallRuleEngine.evaluate(
                     rules = activeRulesSnapshot,
                     packageName = attribution.primaryPackageName,
                     attributionStatus = attribution.status,
                     destinationIp = "0.0.0.0",
                     hostname = qname,
-                    hostnameEvidence = HostnameEvidenceType.DNS_CANDIDATE,
+                    hostnameEvidence = queryEvidence,
                     nowElapsedMs = SystemClock.elapsedRealtime(),
                     monitorOnly = monitorOnlyProvider()
                 )
@@ -483,7 +496,7 @@ class FirestackTunnelEngine(
                             destinationIp = currentSystemDnsIps.firstOrNull() ?: "0.0.0.0",
                             destinationPort = 53,
                             hostname = qname,
-                            hostnameEvidence = HostnameEvidenceType.DNS_CANDIDATE,
+                            hostnameEvidence = queryEvidence,
                             decision = eval.decision,
                             decisionReason = eval.reason,
                             ruleId = eval.matchedRuleId,

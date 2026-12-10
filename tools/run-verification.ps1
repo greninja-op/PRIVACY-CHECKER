@@ -234,7 +234,7 @@ try {
             $env:ANDROID_SERIAL = $emuSerial
             foreach ($fs in $engineFlags) {
                 Write-Host "=== EMULATOR CONNECTED SUITE ($emuSerial, enableFirestack=$fs) ==="
-                & .\gradlew.bat :app:installSideloadDebug :fixtures:fixture-alpha:installDebug :fixtures:fixture-beta:installDebug :app:connectedSideloadDebugAndroidTest :core:database:connectedDebugAndroidTest :core:inspector:connectedDebugAndroidTest :core:tunnel:connectedDebugAndroidTest "-Pprivacychecker.enableFirestack=$fs" --no-daemon
+                & .\gradlew.bat :app:installSideloadDebug :fixtures:fixture-alpha:installDebug :fixtures:fixture-beta:installDebug :app:connectedSideloadDebugAndroidTest :core:database:connectedDebugAndroidTest :core:inspector:connectedDebugAndroidTest :core:tunnel:connectedDebugAndroidTest "-Pprivacychecker.enableFirestack=$fs" --no-daemon --max-workers=1
                 if ($LASTEXITCODE -ne 0) { throw "Emulator connected suite failed (enableFirestack=$fs)" }
             }
         }
@@ -245,7 +245,7 @@ try {
         if (-not $poco) { throw "No physical Poco device attached." }
         $env:ANDROID_SERIAL = $poco
         Write-Host "=== POCO LIBRARY CONNECTED SUITE ($poco) ==="
-        & .\gradlew.bat :core:database:connectedDebugAndroidTest :core:inspector:connectedDebugAndroidTest :core:tunnel:connectedDebugAndroidTest "-Pprivacychecker.enableFirestack=true" --no-daemon
+        & .\gradlew.bat :core:database:connectedDebugAndroidTest :core:inspector:connectedDebugAndroidTest :core:tunnel:connectedDebugAndroidTest "-Pprivacychecker.enableFirestack=true" --no-daemon --max-workers=1
         if ($LASTEXITCODE -ne 0) { throw "Poco connected suite failed." }
     }
 } finally {

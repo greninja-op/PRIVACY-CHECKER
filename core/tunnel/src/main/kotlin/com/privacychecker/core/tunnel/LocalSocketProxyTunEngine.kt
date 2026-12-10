@@ -104,7 +104,7 @@ class LocalSocketProxyTunEngine(
     private var executor: ExecutorService? = null
     private val ipIdCounter = AtomicInteger(1)
 
-    private val dnsCandidateCache = ConcurrentHashMap<String, DnsCacheEntry>()
+    private val dnsCache = ScopedDnsAssociationCache(MAX_DNS_CACHE_ENTRIES)
     private val tcpSessions = ConcurrentHashMap<SessionKey, TcpSession>()
     private val udpSessions = ConcurrentHashMap<SessionKey, UdpSession>()
     @Volatile
@@ -269,14 +269,17 @@ class LocalSocketProxyTunEngine(
             val qname = DnsPacketParser.parseQueryName(rawPacket, pkt.payloadOffset, pkt.payloadLength)
             if (!qname.isNullOrBlank()) {
                 hostname = qname.lowercase()
-                hostnameEvidence = HostnameEvidenceType.DNS_CANDIDATE
+                hostnameEvidence = if (attribution.status == UidAttributionStatus.UNIQUE_OWNER && attribution.uid >= 0) {
+                    HostnameEvidenceType.DNS_QUERY_ATTRIBUTED
+                } else {
+                    HostnameEvidenceType.DNS_CANDIDATE
+                }
             }
         }
         if (hostname == null) {
-            lookupDnsCandidate(pkt.dstIp)?.let {
-                hostname = it
-                hostnameEvidence = HostnameEvidenceType.DNS_CANDIDATE
-            }
+            val scoped = lookupDnsCandidate(attribution.uid, pkt.dstIp)
+            hostname = scoped.hostname
+            hostnameEvidence = scoped.evidence
         }
 
         val eval = FirewallRuleEngine.evaluate(
@@ -387,11 +390,14 @@ class LocalSocketProxyTunEngine(
 
                     if (pkt.dstPort == 53) {
                         DnsPacketParser.parseResponseAnswers(respData)?.let { ans ->
-                            val expiresAt = System.currentTimeMillis() + (ans.ttlSeconds * 1000L)
-                            putDnsCandidate(ans.resolvedIps, ans.qname, expiresAt)
+                            putDnsCandidate(attribution.uid, ans.resolvedIps, ans.qname, ans.ttlSeconds)
                             if (created.hostname == null) {
                                 created.hostname = ans.qname
-                                created.hostnameEvidence = HostnameEvidenceType.DNS_CANDIDATE
+                                created.hostnameEvidence = if (attribution.status == UidAttributionStatus.UNIQUE_OWNER && attribution.uid >= 0) {
+                                    HostnameEvidenceType.DNS_QUERY_ATTRIBUTED
+                                } else {
+                                    HostnameEvidenceType.DNS_CANDIDATE
+                                }
                             }
                         }
                     }
@@ -470,8 +476,9 @@ class LocalSocketProxyTunEngine(
                 remoteIp = pkt.dstIp,
                 remotePort = pkt.dstPort
             )
-            val cachedHost = lookupDnsCandidate(pkt.dstIp)
-            val evidence = if (cachedHost != null) HostnameEvidenceType.DNS_CANDIDATE else HostnameEvidenceType.NONE
+            val scoped = lookupDnsCandidate(attribution.uid, pkt.dstIp)
+            val cachedHost = scoped.hostname
+            val evidence = scoped.evidence
             val eval = FirewallRuleEngine.evaluate(
                 rules = activeRulesSnapshot,
                 packageName = attribution.primaryPackageName,
@@ -583,13 +590,16 @@ class LocalSocketProxyTunEngine(
                     val tls = TlsClientHelloParser.extractSni(payloadBytes)
                     if (tls != null) {
                         session.tlsInspected = true
-                        if (tls.serverName != null) {
+                        if (tls.echExtensionObserved) {
+                            session.echObserved = true
+                            if (tls.serverName != null) {
+                                session.hostname = tls.serverName
+                                session.hostnameEvidence = HostnameEvidenceType.TLS_OUTER_SNI_WITH_ECH
+                            }
+                        } else if (tls.serverName != null) {
                             session.hostname = tls.serverName
                             session.hostnameEvidence = HostnameEvidenceType.TLS_SNI
                             sniNewlyDiscovered = true
-                        }
-                        if (tls.echExtensionObserved) {
-                            session.echObserved = true
                         }
                     }
                 }
@@ -605,7 +615,7 @@ class LocalSocketProxyTunEngine(
                     monitorOnly = monitorOnlyProvider()
                 )
                 val reasonWithEch = if (session.echObserved) {
-                    "${eval.reason} (TLS ECH observed: inner SNI encrypted; metadata cannot inspect payload.)"
+                    "${eval.reason} (ECH extension present. Inner hostname unverified; can also be GREASE.)"
                 } else {
                     eval.reason
                 }
@@ -954,25 +964,19 @@ class LocalSocketProxyTunEngine(
         }
     }
 
-    private fun lookupDnsCandidate(ip: String): String? {
-        val entry = dnsCandidateCache[ip] ?: return null
-        if (entry.expiresAtMs <= System.currentTimeMillis()) {
-            dnsCandidateCache.remove(ip, entry)
-            return null
-        }
-        return entry.hostname
+    override fun onSystemDnsUpdated(dnsIps: List<String>) {
+        dnsCache.onNetworkTransition()
     }
 
-    private fun putDnsCandidate(ips: List<String>, hostname: String, expiresAtMs: Long) {
-        if (dnsCandidateCache.size > MAX_DNS_CACHE_ENTRIES) {
-            val now = System.currentTimeMillis()
-            dnsCandidateCache.entries.removeIf { it.value.expiresAtMs <= now }
-            if (dnsCandidateCache.size > MAX_DNS_CACHE_ENTRIES) {
-                dnsCandidateCache.clear()
-            }
-        }
+    private fun lookupDnsCandidate(ownerUid: Int, ip: String): ScopedDnsLookupResult {
+        val scoped = dnsCache.lookup(ownerUid, ip)
+        if (scoped.evidence != HostnameEvidenceType.NONE) return scoped
+        return if (ownerUid >= 0) dnsCache.lookup(-1, ip) else scoped
+    }
+
+    private fun putDnsCandidate(ownerUid: Int, ips: List<String>, hostname: String, ttlSeconds: Long) {
         ips.forEach { ip ->
-            dnsCandidateCache[ip] = DnsCacheEntry(hostname, expiresAtMs)
+            dnsCache.record(ownerUid = ownerUid, ip = ip, qname = hostname, ttlSeconds = ttlSeconds)
         }
     }
 }

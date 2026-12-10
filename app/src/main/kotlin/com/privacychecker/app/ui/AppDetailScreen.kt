@@ -223,8 +223,12 @@ private fun ConnectionsTab(
                         Text("Hostname evidence: ${flow.hostnameEvidence.displayLabel} | Attribution: ${flow.attributionStatus.displayLabel}", style = MaterialTheme.typography.bodySmall)
                         Text("Decision: ${flow.decision.displayLabel} — ${flow.decisionReason}", style = MaterialTheme.typography.bodySmall)
                         Text("Hits: ${flow.hitCount} | Out: ${flow.bytesOut}B | In: ${flow.bytesIn}B", style = MaterialTheme.typography.bodySmall)
-                        if (flow.echObserved) {
-                            Text("TLS ECH observed: inner SNI encrypted; payload fields unknown.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary)
+                        if (flow.echObserved || flow.hostnameEvidence == HostnameEvidenceType.TLS_OUTER_SNI_WITH_ECH) {
+                            Text(
+                                "ECH extension present. Inner hostname unverified (outer SNI cannot confirm inner host; can also be GREASE).",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.tertiary
+                            )
                         }
                         Text(flow.encryptedPayloadBlindSpotNote, style = MaterialTheme.typography.labelSmall)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -451,10 +455,15 @@ private fun ControlsTab(
             HorizontalDivider()
         }
         item {
-            Text("OS Settings Controls", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            Text("OS Settings & Layered Controls", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            Text(
+                "Layered containment: Network rules stop routed egress now, whereas offline inference can still run locally and queued events may attempt upload after Undo. Use App Details for Force stop (suspends the app until relaunched) or Battery/Background restrictions (may delay sync or notifications).",
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(top = 4.dp)
+            )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
                 OutlinedButton(onClick = { onOpenSettings(SettingsActionType.APP_DETAILS) }) {
-                    Text("App Details")
+                    Text("App Details / Force Stop")
                 }
                 OutlinedButton(onClick = { onOpenSettings(SettingsActionType.PRIVACY_DASHBOARD) }) {
                     Text("Privacy Dashboard")

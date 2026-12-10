@@ -41,6 +41,32 @@ enum class RecoveryActionType {
 }
 
 @Serializable
+enum class CapabilityStatus(val displayLabel: String) {
+    AVAILABLE("Available"),
+    NEEDS_ANDROID_CONSENT("Needs Android consent"),
+    LIMITED_COVERAGE("Limited coverage"),
+    UNAVAILABLE_ON_DEVICE("Unavailable on this device")
+}
+
+@Serializable
+data class DeviceCapabilityStatus(
+    val feature: String,
+    val status: CapabilityStatus,
+    val detail: String
+)
+
+@Serializable
+data class DeviceCoverageBreakdown(
+    val routedTrafficScope: String,
+    val observedAttributionSummary: String,
+    val excludedRoutesSummary: String,
+    val currentProfileSummary: String,
+    val workProfileStatus: String,
+    val privateSpaceStatus: String,
+    val unavailablePathsSummary: String
+)
+
+@Serializable
 data class ProtectionHealthSummary(
     val headline: String,
     val vpnState: VpnEnforcementState,
@@ -60,7 +86,9 @@ data class ProtectionHealthSummary(
     val recentFlowCount: Int,
     val lastDegradationReason: String? = null,
     val recommendedAction: RecoveryActionType = RecoveryActionType.NONE,
-    val actionGuidance: String = ""
+    val actionGuidance: String = "",
+    val coverageBreakdown: DeviceCoverageBreakdown? = null,
+    val capabilityStatuses: List<DeviceCapabilityStatus> = emptyList()
 )
 
 @Serializable

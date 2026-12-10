@@ -52,8 +52,8 @@ object FirewallRuleEngine {
 
         val normalizedIp = destinationIp.trim().lowercase()
         val normalizedHost = hostname?.trim()?.lowercase()?.trimEnd('.')
-        val hasVerifiedOrCandidateHost = !normalizedHost.isNullOrEmpty() &&
-            hostnameEvidence != HostnameEvidenceType.NONE
+        val hasEnforceableHost = !normalizedHost.isNullOrEmpty() &&
+            hostnameEvidence.canEnforceHostRule
 
         val appOwnerKnown = attributionStatus == UidAttributionStatus.UNIQUE_OWNER && !packageName.isNullOrBlank()
         val appRules = if (appOwnerKnown) {
@@ -87,7 +87,7 @@ object FirewallRuleEngine {
         }
 
         // 3. App-specific exact host or subdomain rule.
-        if (hasVerifiedOrCandidateHost) {
+        if (hasEnforceableHost) {
             val host = normalizedHost!!
             val appHostRule = appRules.firstOrNull { rule ->
                 matchesHostRule(rule, host)
@@ -115,7 +115,7 @@ object FirewallRuleEngine {
                 matchedRuleId = deviceIpRule.id
             )
         }
-        if (hasVerifiedOrCandidateHost) {
+        if (hasEnforceableHost) {
             val host = normalizedHost!!
             val deviceHostRule = deviceRules.firstOrNull { rule ->
                 matchesHostRule(rule, host)
@@ -130,17 +130,27 @@ object FirewallRuleEngine {
             }
         }
 
-        // 5. Explicit gap reporting: unresolved hostname when domain rules exist.
+        // 5. Explicit gap reporting: unresolved/unverified hostname when domain rules exist.
         val hasAnyDomainRules = appRules.any {
             it.targetType == RuleTargetType.EXACT_HOST || it.targetType == RuleTargetType.SUBDOMAIN
         } || deviceRules.any {
             it.targetType == RuleTargetType.EXACT_HOST || it.targetType == RuleTargetType.SUBDOMAIN
         }
-        if (!hasVerifiedOrCandidateHost && hasAnyDomainRules) {
+        if (!hasEnforceableHost && hasAnyDomainRules) {
+            val gapDetail = when (hostnameEvidence) {
+                HostnameEvidenceType.TLS_OUTER_SNI_WITH_ECH ->
+                    "ECH extension present; outer SNI cannot verify inner hostname"
+                HostnameEvidenceType.DNS_CANDIDATE ->
+                    "tentative DNS association is unverified for connection-level host blocking"
+                HostnameEvidenceType.DNS_AMBIGUOUS ->
+                    "multiple hostnames share this IP (ambiguous DNS)"
+                else ->
+                    "hostname unavailable (opaque TLS/ECH/QUIC or direct IP)"
+            }
             return RuleEvaluationResult(
                 blocked = false,
                 decision = FlowDecision.ALLOWED_UNRESOLVED_HOST,
-                reason = "Allowed: hostname unavailable (opaque TLS/ECH/QUIC or direct IP), so domain rules could not be evaluated.",
+                reason = "Allowed: $gapDetail, so domain rules were not enforced.",
                 unresolvedHostnameForDomainRule = true
             )
         }

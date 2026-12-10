@@ -81,6 +81,23 @@ private fun PrivacyCheckerRoot(
         }
     }
 
+    val checkApkLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.checkApkBeforeInstall(uri)
+            navController.navigate("precheck") { launchSingleTop = true }
+        }
+    }
+
+    val importLabReportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.importBehaviorLabReport(uri)
+        }
+    }
+
     val importApkLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -242,6 +259,9 @@ private fun PrivacyCheckerRoot(
                     onImportApk = {
                         importApkLauncher.launch(arrayOf("application/vnd.android.package-archive", "application/octet-stream"))
                     },
+                    onCheckApk = {
+                        checkApkLauncher.launch(arrayOf("application/vnd.android.package-archive", "application/octet-stream"))
+                    },
                     onImportSplitApks = {
                         importSplitApksLauncher.launch(arrayOf("application/vnd.android.package-archive", "application/octet-stream"))
                     },
@@ -320,6 +340,22 @@ private fun PrivacyCheckerRoot(
                         navController.navigate("health") { launchSingleTop = true }
                     },
                     onToggleInternalsRefresh = viewModel::setOptInInternalsRefresh
+                )
+            }
+            composable("precheck") {
+                val stage by viewModel.preInstallStage.collectAsState()
+                val auditReport by viewModel.activePreInstallAudit.collectAsState()
+                PreInstallAuditScreen(
+                    stage = stage,
+                    report = auditReport,
+                    onCancelScan = viewModel::cancelPreInstallAudit,
+                    onImportLabReport = {
+                        importLabReportLauncher.launch(arrayOf("application/json", "text/plain"))
+                    },
+                    onBack = {
+                        viewModel.dismissPreInstallAudit()
+                        navController.popBackStack()
+                    }
                 )
             }
             composable("health") {

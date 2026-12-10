@@ -23,6 +23,7 @@ fun AppsScreen(
     onToggleSystemApps: (Boolean) -> Unit,
     onRefresh: () -> Unit,
     onImportApk: () -> Unit,
+    onCheckApk: () -> Unit = {},
     onImportSplitApks: () -> Unit,
     onRequestGetInstalledApps: () -> Unit,
     onOpenOwnAppPermissions: () -> Unit,
@@ -109,6 +110,9 @@ fun AppsScreen(
                     style = MaterialTheme.typography.bodySmall
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = onCheckApk) {
+                        Text("Check APK")
+                    }
                     OutlinedButton(onClick = onImportApk) {
                         Text("Import APK")
                     }

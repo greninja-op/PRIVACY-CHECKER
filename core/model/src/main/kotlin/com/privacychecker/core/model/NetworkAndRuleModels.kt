@@ -11,11 +11,17 @@ enum class UidAttributionStatus(val displayLabel: String) {
 }
 
 @Serializable
-enum class HostnameEvidenceType(val displayLabel: String) {
-    TLS_SNI("Visible TLS SNI"),
-    DNS_CANDIDATE("Candidate DNS answer"),
-    USER_ENTERED_RULE("Rule target"),
-    NONE("No hostname observed")
+enum class HostnameEvidenceType(
+    val displayLabel: String,
+    val canEnforceHostRule: Boolean
+) {
+    TLS_SNI("Visible TLS SNI", true),
+    TLS_OUTER_SNI_WITH_ECH("Visible outer SNI (ECH extension present; inner hostname unverified)", false),
+    DNS_QUERY_ATTRIBUTED("Attributed DNS query", true),
+    DNS_CANDIDATE("Tentative DNS association (unverified)", false),
+    DNS_AMBIGUOUS("Ambiguous shared-IP DNS (unresolved)", false),
+    USER_ENTERED_RULE("Rule target", true),
+    NONE("No hostname observed", false)
 }
 
 @Serializable
